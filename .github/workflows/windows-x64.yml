@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-x64-${{ github.ref }}
@@ -73,10 +74,19 @@ jobs:
       - name: Build and deploy Qt client
         shell: cmd
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_VERSION_MAJOR=6 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" || exit /b 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_VERSION_MAJOR=6 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS_RELEASE=/O1 /Gy /Gw /DNDEBUG" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /OPT:REF /OPT:ICF" -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" || exit /b 1
           cmake --build build --target nekobox --parallel 4 || exit /b 1
           copy /Y build\nekobox.exe dist\nekobox.exe || exit /b 1
-          windeployqt --release --compiler-runtime dist\nekobox.exe || exit /b 1
+          windeployqt --release --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw dist\nekobox.exe || exit /b 1
+
+      - name: Bundle the x64 CRT locally instead of the installer
+        shell: pwsh
+        run: |
+          $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
+          Copy-Item "$crt/*.dll" dist/ -ErrorAction Stop
+          foreach ($file in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            if (!(Test-Path "dist/$file")) { throw "Missing CRT library $file" }
+          }
 
       - name: Verify x64 executables and runtime
         shell: pwsh
@@ -87,9 +97,54 @@ jobs:
             if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Expected x64: $file" }
           }
 
+      - name: Smoke test the portable build in isolation
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          & ./dist/nekobox_core.exe version
+          if ($LASTEXITCODE -ne 0) { throw 'Core version check failed' }
+          $profileDir = Join-Path $env:RUNNER_TEMP 'nekobox-smoke'
+          $gui = Start-Process ./dist/nekobox.exe -ArgumentList "-many -appdata `"$profileDir`"" -PassThru
+          try {
+            Start-Sleep -Seconds 10
+            if ($gui.HasExited -or !(Test-Path "$profileDir/config/profiles")) { throw 'Qt startup failed' }
+          } finally {
+            if (!$gui.HasExited) { $gui.Kill($true) }
+          }
+          if (Test-Path dist/config) { throw 'Unexpected user data in package' }
+          $files = Get-ChildItem dist -File -Recurse
+          "Unpacked bytes: $(($files | Measure-Object Length -Sum).Sum)" >> $env:GITHUB_STEP_SUMMARY
+          $files | Sort-Object Length -Descending | Format-Table Name, Length
+
+      - name: Fetch reference build while available
+        uses: actions/download-artifact@v4
+        if: github.run_number <= 6
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49442418896
+          name: nekoray-windows-x64
+          path: reference
+
+      - name: Compare portable file lists and sizes
+        if: hashFiles('reference/nekobox.exe') != ''
+        shell: pwsh
+        run: |
+          $original = Get-ChildItem reference -File -Recurse
+          $before = ($original | Measure-Object Length -Sum).Sum
+          $after = (Get-ChildItem dist -File -Recurse | Measure-Object Length -Sum).Sum
+          Write-Host "Size comparison: $before -> $after"
+          foreach ($item in $original) {
+            $path = [IO.Path]::GetRelativePath((Resolve-Path reference).Path, $item.FullName)
+            if ($path -in 'opengl32sw.dll','d3dcompiler_47.dll','vc_redist.x64.exe') { continue }
+            if (!(Test-Path -LiteralPath (Join-Path dist $path))) { throw "Missing: $path" }
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: nekoray-windows-x64
           path: dist/
           if-no-files-found: error
+          compression-level: 9
           retention-days: 30
