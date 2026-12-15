@@ -1,0 +1,91 @@
+name: Windows x64
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+          cache-dependency-path: go/cmd/nekobox_core/go.sum
+
+      - name: Build pinned Go core
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: |
+          set -eo pipefail
+          bash libs/get_source.sh
+          source libs/env_deploy.sh
+          mkdir -p dist
+          cd go/cmd/nekobox_core
+          go build -trimpath -o "$SRC_ROOT/dist/nekobox_core.exe" \
+            -ldflags "-w -s -X github.com/matsuridayo/libneko/neko_common.Version_neko=$version_standalone" \
+            -tags with_clash_api,with_gvisor,with_quic,with_wireguard,with_utls,with_ech .
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.5.3'
+          arch: win64_msvc2019_64
+          cache: true
+
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: libs/deps/built
+          key: win2022-msvc-x64-v1-${{ hashFiles('libs/build_deps_all.sh') }}
+
+      - name: Build ZXing, yaml-cpp and protobuf
+        if: steps.deps.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: bash libs/build_deps_all.sh
+
+      - name: Build and deploy Qt client
+        shell: cmd
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_VERSION_MAJOR=6 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" || exit /b 1
+          cmake --build build --target nekobox --parallel 4 || exit /b 1
+          copy /Y build\nekobox.exe dist\nekobox.exe || exit /b 1
+          windeployqt --release --compiler-runtime dist\nekobox.exe || exit /b 1
+
+      - name: Verify x64 executables and runtime
+        shell: pwsh
+        run: |
+          foreach ($file in 'nekobox.exe','nekobox_core.exe','Qt6Core.dll','Qt6Gui.dll','Qt6Widgets.dll','Qt6Network.dll','Qt6Svg.dll','platforms/qwindows.dll') {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path "dist/$file").Path)
+            $pe = [BitConverter]::ToInt32($bytes, 60)
+            if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Expected x64: $file" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nekoray-windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
