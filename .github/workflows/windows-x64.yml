@@ -74,7 +74,7 @@ jobs:
       - name: Build and deploy Qt client
         shell: cmd
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_VERSION_MAJOR=6 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS_RELEASE=/O1 /Gy /Gw /DNDEBUG" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /OPT:REF /OPT:ICF" -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" || exit /b 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_VERSION_MAJOR=6 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS_RELEASE=/MD /O1 /Gy /Gw /DNDEBUG" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /OPT:REF /OPT:ICF" -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" || exit /b 1
           cmake --build build --target nekobox --parallel 4 || exit /b 1
           copy /Y build\nekobox.exe dist\nekobox.exe || exit /b 1
           windeployqt --release --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw dist\nekobox.exe || exit /b 1
