@@ -64,7 +64,11 @@ jobs:
         shell: bash
         env:
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-        run: bash libs/build_deps_all.sh
+          CC: cl.exe
+          CXX: cl.exe
+        run: |
+          unzip() { cmake -E tar xf "$1"; }
+          source libs/build_deps_all.sh
 
       - name: Build and deploy Qt client
         shell: cmd
