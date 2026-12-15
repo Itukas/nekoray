@@ -1,5 +1,6 @@
 #include "./ui_mainwindow.h"
 #include "mainwindow.h"
+#include <QDateTime>
 
 #include "db/Database.hpp"
 #include "db/ConfigBuilder.hpp"
@@ -339,6 +340,8 @@ void MainWindow::neko_start(int _id) {
 
         NekoGui::dataStore->UpdateStartedId(ent->id);
         running = ent;
+        ent->last_used_utc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        ent->Save();
 
         runOnUiThread([=] {
             refresh_status();

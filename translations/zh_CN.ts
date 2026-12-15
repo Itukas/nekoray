@@ -1107,6 +1107,10 @@ This needs to be run NekoBox with administrator privileges.</source>
         <translation>测试结果</translation>
     </message>
     <message>
+        <source>Last Used</source>
+        <translation>上次使用时间</translation>
+    </message>
+    <message>
         <source>Traffic</source>
         <translation>流量</translation>
     </message>

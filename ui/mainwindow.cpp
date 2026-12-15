@@ -1,5 +1,6 @@
 #include "./ui_mainwindow.h"
 #include "mainwindow.h"
+#include <QDateTime>
 
 #include "fmt/Preset.hpp"
 #include "db/ProfileFilter.hpp"
@@ -169,6 +170,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
             action.method = GroupSortMethod::ByName;
         } else if (logicalIndex == 3) {
             action.method = GroupSortMethod::ByLatency;
+        } else if (logicalIndex == 5) {
+            action.method = GroupSortMethod::ByLastUsed;
+            action.descending = !action.descending; // newest first
         } else {
             return;
         }
@@ -491,9 +495,10 @@ void MainWindow::show_group(int gid) {
 
     // 列宽是否可调
     if (group->manually_column_width) {
-        for (int i = 0; i <= 4; i++) {
+        for (int i = 0; i < ui->proxyListTable->columnCount(); i++) {
             ui->proxyListTable->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Interactive);
             auto size = group->column_width.value(i);
+            if (i == 5 && size <= 0) size = ui->proxyListTable->fontMetrics().boundingRect(QStringLiteral("0000-00-00 00:00:00")).width() + 24;
             if (size <= 0) size = ui->proxyListTable->horizontalHeader()->defaultSectionSize();
             ui->proxyListTable->horizontalHeader()->resizeSection(i, size);
         }
@@ -503,6 +508,7 @@ void MainWindow::show_group(int gid) {
         ui->proxyListTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
         ui->proxyListTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
         ui->proxyListTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+        ui->proxyListTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     }
 
     // show proxies
@@ -970,9 +976,17 @@ void MainWindow::refresh_proxy_list_impl(const int &id, GroupSortAction groupSor
             case GroupSortMethod::ByAddress:
             case GroupSortMethod::ByName:
             case GroupSortMethod::ByLatency:
+            case GroupSortMethod::ByLastUsed:
             case GroupSortMethod::ByType: {
                 std::sort(ui->proxyListTable->order.begin(), ui->proxyListTable->order.end(),
                           [=](int a, int b) {
+                              if (groupSortAction.method == GroupSortMethod::ByLastUsed) {
+                                  const auto lhs = NekoGui::profileManager->GetProfile(a)->last_used_utc;
+                                  const auto rhs = NekoGui::profileManager->GetProfile(b)->last_used_utc;
+                                  if (lhs.isEmpty() != rhs.isEmpty()) return !lhs.isEmpty();
+                                  if (lhs == rhs) return a < b;
+                                  return groupSortAction.descending ? lhs > rhs : lhs < rhs;
+                              }
                               QString ms_a;
                               QString ms_b;
                               if (groupSortAction.method == GroupSortMethod::ByType) {
@@ -1074,6 +1088,13 @@ void MainWindow::refresh_proxy_list_impl_refresh_data(const int &id) {
         f = f0->clone();
         f->setText(profile->traffic_data->DisplayTraffic());
         ui->proxyListTable->setItem(row, 4, f);
+
+        // C5: Last successful start
+        f = f0->clone();
+        const auto lastUsed = QDateTime::fromString(profile->last_used_utc, Qt::ISODateWithMs);
+        f->setText(lastUsed.isValid() ? lastUsed.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+                                      : QStringLiteral("—"));
+        ui->proxyListTable->setItem(row, 5, f);
     }
 }
 
